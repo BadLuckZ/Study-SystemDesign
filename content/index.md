@@ -10,4 +10,5 @@ tags:
 
 - [[fundamental/|Fundamental]] - พื้นฐานที่ต้องรู้
 - [[authentication/|Authentication]] - ข้อมูลเรื่องการยืนยันตัวตน
+- [[security/|Security]] - พื้นฐานด้านความปลอดภัยที่น่าสนใจ
 - [[system/|System Design]] - โจทย์ออกแบบระบบ
