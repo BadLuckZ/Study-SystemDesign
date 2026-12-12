@@ -6,12 +6,11 @@ tags:
   - database_indexing
   - backend
 ---
-
 หน้าแรกของ App ธนาคารแทบทุก App จะโชว์รายการเดินบัญชีล่าสุด ซึ่ง Backend ก็แค่ Query 20 แถวล่าสุดของบัญชีนั้นจากตาราง `transactions` ใน [[01 Database|Database]]
 
-**ปัญหาคือ**ตารางนี้มันจะมีข้อมูลเพิ่มขึ้นในทุกๆ วัน ในตัวอย่างนี้ตารางมี 5.2 ล้านแถว (528 MB) และถ้าไม่มีวิธีการใดๆ เลย Database จะต้องอ่านทั้งตารางทุกครั้งเพื่อหา 20 แถวนั้น ผลก็คือ Query ใช้เวลา 202 ms ต่อครั้ง ทั้งที่ทำให้เหลือ 0.02 ms ได้ ซึ่งเร็วขึ้นเกือบหมื่นเท่าด้วยคำสั่งเดียว คือการใช้ **Index**
+**ปัญหาคือ**ตารางนี้มันจะมีข้อมูลเพิ่มขึ้นในทุกๆ วัน สมมติว่าตารางมี 5.2 ล้านแถว (528 MB) และถ้าไม่มีวิธีการใดๆ เลย Database จะต้องอ่านทั้งตารางทุกครั้งเพื่อหา 20 แถวนั้น ผลก็คือ Query ใช้เวลาประมาณ 200 ms ต่อครั้ง ทั้งที่ทำให้เหลือไม่ถึง 0.1 ms ได้ ซึ่งเร็วขึ้นหลายพันเท่าด้วยคำสั่งเดียว คือการใช้ **Index**
 
-**Index** ก็เหมือนสารบัญท้ายหนังสือ ที่เรียงคำไว้แล้วพร้อมบอกเลขหน้า เราจึงไม่ต้องเปิดอ่านหนังสือทีละหน้าเพื่อหาคำเดียว
+**Index** เป็นหมือนสารบัญท้ายหนังสือ โดยจะมีการเรียงคำไว้แล้วพร้อมบอกเลขหน้า ทำให้สามารถหาข้อมูลได้เร็วขึ้น
 
 ![[database_indexing_overview.png]]
 
@@ -56,20 +55,21 @@ Limit (actual time=0.007..0.013 rows=20 loops=1)
 Execution Time: 0.022 ms
 ```
 
-ถ้าเจอ `Seq Scan` บนตารางใหญ่ แปลว่า Query นั้นยังอ่านทั้งตารางอยู่ และ `Buffers` คือจำนวน Page ที่อ่าน ซึ่งเป็นตัวเลขที่ควรดูคู่กับเวลา เพราะเวลาจะแกว่งตาม Cache แต่จำนวน Page ไม่แกว่ง
-
 ---
 
 ## 2. ออกแบบ Index ให้ตรงกับ Query
 
-การมี Index อย่างเดียวยังไม่พอ เพราะ Index จะช่วยได้แค่ Query ที่ "ถามตรงกับลำดับที่ Index เรียงไว้" มาดูทีละแบบ
+การมี Index อย่างเดียวยังไม่พอ เพราะ Index จะช่วยได้แค่ Query ที่ถามตรงกับลำดับที่ Index เรียงไว้... คือยังไงนะ?
 
 ![[database_indexing_composite.png]]
 
-1. **Index `(account_id)` คอลัมน์เดียว**: Database หาแถวของบัญชีที่ 7 เจอเร็ว แต่แถวพวกนั้นไม่ได้เรียงตามเวลา ดังนั้นสำหรับบัญชีบริษัทที่มี 200,000 รายการ Database ต้องดึงมาทั้ง 200,000 แถวแล้วค่อยเรียงเพื่อเอา 20 อันบนสุด ซึ่งใช้ 37 ms
-2. **Composite Index `(account_id, created_at DESC)`**: Index นี้เรียงตาม `account_id` ก่อน แล้วในแต่ละบัญชีก็เรียงจากใหม่ไปเก่าอีกที เพราะงั้น Database จึงอ่าน 20 อันแรกแล้วหยุดได้เลยโดยไม่ต้องเรียงใหม่ ผลก็คือเหลือ 0.02 ms
-3. **ใช้ Index เดียวกันแต่ Query แค่ `created_at`**: รายการของวันที่ 1 พ.ย. กระจายอยู่ในทุกบัญชีทั่วทั้ง Index ทำให้ Database ใช้ Index นี้ไม่ได้ จึงกลับไปทำ Seq Scan (223 ms) กฎนี้เรียกว่า **Leftmost Prefix** คือ Composite Index จะช่วยได้ดีก็ต่อเมื่อ Query มีเงื่อนไขของคอลัมน์ซ้ายสุดด้วย
-4. **Covering Index ด้วย `INCLUDE (amount)`**: ถ้าเราจะหายอดรวมของบัญชีที่ 7 ทั้งเดือนตุลาคม (18,581 แถว) ปกติ Database ต้องกลับไปอ่าน `amount` จากตารางทีละแถว แต่ถ้าเก็บ `amount` ไว้ใน Index ด้วย Database ก็ตอบได้จาก Index อย่างเดียว ซึ่งเรียกว่า **Index Only Scan** ผลคือเวลาลดจาก 11 ms เหลือ 4.2 ms
+1. **Index `(account_id)` คอลัมน์เดียว**: Database หาแถวของบัญชีที่ 7 เจอเร็ว แต่แถวพวกนั้นไม่ได้เรียงตามเวลา ดังนั้นสำหรับบัญชีบริษัทที่มี 200,000 รายการ Database ต้องดึงมาทั้ง 200,000 แถวแล้วค่อยเรียงเพื่อเอา 20 อันบนสุด ซึ่งใช้เวลาหลายสิบ ms
+
+2. **Composite Index `(account_id, created_at DESC)`**: Index นี้เรียงตาม `account_id` ก่อน แล้วในแต่ละบัญชีก็เรียงจากใหม่ไปเก่าอีกที เพราะงั้น Database จึงอ่าน 20 อันแรกแล้วหยุดได้เลยโดยไม่ต้องเรียงใหม่ ผลก็คือเหลือไม่ถึง 0.1 ms
+
+3. **ใช้ Index เดียวกันแต่ Query แค่ `created_at`**: รายการของวันที่ 1 พ.ย. กระจายอยู่ในทุกบัญชีทั่วทั้ง Index ทำให้ Database ใช้ Index นี้ไม่ได้ จึงกลับไปทำ Seq Scan กฎนี้เรียกว่า **Leftmost Prefix** คือ Composite Index จะช่วยได้ดีก็ต่อเมื่อ Query มีเงื่อนไขของคอลัมน์ซ้ายสุดด้วย
+
+4. **Covering Index ด้วย `INCLUDE (amount)`**: ถ้าเราจะหายอดรวมของบัญชีที่ 7 ทั้งเดือนตุลาคม ปกติ Database ต้องกลับไปอ่าน `amount` จากตารางทีละแถว แต่ถ้าเก็บ `amount` ไว้ใน Index ด้วย Database ก็ตอบได้จาก Index อย่างเดียว ซึ่งเรียกว่า **Index Only Scan** และเร็วขึ้นประมาณเท่าตัว
 
 ```sql
 CREATE INDEX idx_tx_account_time_cov
@@ -94,7 +94,55 @@ ON transactions (account_id, created_at DESC) INCLUDE (amount);
 
 ---
 
-## 3. Trade-off
+## 3. เลือก Index ให้เหมาะกับแต่ละ Case
+
+ถึงตรงนี้อาจดูเหมือนว่าแค่สร้าง Composite Index ให้ถูกก็จบ แต่ในระบบจริงเรามักมี Query หลายแบบที่ใช้ตารางเดียวกัน และ Index ตัวเดียวกันอาจเร็วมากกับ Query หนึ่ง แต่ช้าลงกับอีก Query ก็ได้ ดังนั้นเราต้องดูทีละ Case
+
+### Case 1: คอลัมน์เดียวกัน แต่เรียงคนละลำดับ
+
+สมมติว่าตาราง `transactions` ถูกใช้โดยสองระบบ คือหน้ารายการเดินบัญชีใน App ที่ดึง 20 รายการล่าสุดของบัญชีเดียว และระบบตรวจจับ Fraud ที่ดึงทุกรายการของทุกบัญชีใน 5 นาทีล่าสุด ซึ่งทั้งสอง Query ใช้แค่คอลัมน์ `account_id` กับ `created_at` เหมือนกัน
+
+![[database_indexing_column_order.png]]
+
+1. Index `(account_id, created_at DESC)` เหมาะกับหน้ารายการเดินบัญชีมาก เพราะ Database กระโดดไปที่บัญชีนั้นแล้วอ่าน 20 อันแรกได้เลย แต่สำหรับระบบตรวจ Fraud รายการใน 5 นาทีล่าสุดกระจายอยู่ใต้ทุกบัญชีใน Index ผลก็คือ Database ต้องกลับไปอ่านทั้งตาราง
+
+2. Index `(created_at DESC, account_id)` กลับกันทุกอย่าง เพราะรายการล่าสุดของทุกบัญชีอยู่ติดกันที่หัว Index ระบบตรวจ Fraud จึงเร็วมาก แต่หน้ารายการเดินบัญชีต้องเดินย้อนผ่านรายการของทุกคนตามเวลา แล้วข้ามทุกแถวที่ไม่ใช่บัญชีนั้นไปจนกว่าจะเจอครบ 20 แถว
+
+ทั้งสอง Query สำคัญพอๆ กัน เราก็ต้องมี Index ทั้ง 2 ตัว
+
+### Case 2: Index เดียวกัน แต่ข้อมูลของแต่ละ User ไม่เท่ากัน
+
+ทีนี้ลองดู Query หน้ารายการเดินบัญชีอย่างเดียว แต่เทียบระหว่างบัญชีส่วนตัวที่มี 53 รายการ กับบัญชีบริษัทที่มี 200,000 รายการ
+
+![[database_indexing_skew.png]]
+
+1. ถ้ามีแค่ Index `(account_id)` บัญชีส่วนตัวจะเร็ว เพราะดึงมาแค่ 53 แถวแล้วเรียง แต่บัญชีบริษัทต้องดึงมาทั้ง 200,000 แถวแล้วเรียงเพื่อเอาแค่ 20 แถว ซึ่งช้ากว่ากันหลายร้อยเท่า
+
+2. ถ้ามีแค่ Index `(created_at)` ผลจะกลับกัน เพราะรายการของบัญชีบริษัทมีอยู่ทุกๆ 26 แถว Database จึงเดินย้อนตามเวลาแป๊บเดียวก็เจอครบ 20 แถว แต่บัญชีส่วนตัวมีแค่ 1 ใน 98,000 แถว Planner จึงเลือกอ่านทั้งตารางแทน
+
+3. ถ้ามีทั้งสอง Index Planner จะเลือกเองตามสถิติของแต่ละบัญชี คือบัญชีส่วนตัวใช้ `(account_id)` และบัญชีบริษัทใช้ `(created_at)` ซึ่งได้ผลดีทั้งคู่ แต่ก็ต้องดูแล Index ถึงสองตัว
+
+4. Composite Index `(account_id, created_at DESC)` ตัวเดียวเร็วกับทั้งสองบัญชี เพราะไม่ว่าบัญชีไหนก็อ่านแค่ 20 แถวแล้วหยุด
+
+### Case 3: ค่าที่หายาก กับค่าที่มีเยอะ ในคอลัมน์เดียวกัน
+
+สมมติว่าเราเพิ่มคอลัมน์ `status` เข้าไป ซึ่งเกือบทุกรายการเป็น `success` มีส่วนน้อยที่ `failed` และมีแค่ไม่กี่พันรายการที่ยัง `pending` รอ Settlement อยู่ โดยมี Job ที่คอยดึงรายการ `pending` ไปทำต่อ และมีรายงานที่รวมยอดของรายการ `success` ทั้งเดือน
+
+![[database_indexing_partial.png]]
+
+1. สำหรับ Job ที่หารายการ `pending` การมี Index ช่วยได้มาก เพราะเปลี่ยนจากการอ่านทั้งตารางเป็นการอ่านแค่ไม่กี่ Page
+2. แต่สำหรับรายงานของ `success` ซึ่งเป็นเกือบทั้งตาราง Index `(status, created_at)` ไม่ได้ช่วยเลย และยังอาจทำให้ช้าลงด้วย เพราะ Planner คิดว่าอ่านผ่าน Index ถูกกว่า แต่แถวของเดือนนั้นกระจายอยู่แทบทุก Page ของตาราง สุดท้ายมันจึงต้องอ่านทั้ง Index และเกือบทั้งตารางอยู่ดี
+3. ทางออกที่ดีกว่าคือ **Partial Index** ซึ่งเก็บเฉพาะแถวที่ตรงเงื่อนไข ในกรณีนี้คือเก็บแค่รายการ `pending` ไม่กี่พันแถว มันจึงเร็วเท่ากันสำหรับ Job, เล็กกว่า Index เต็มคอลัมน์หลายพันเท่า และตอนเพิ่มรายการ `success` ใหม่ Database ก็ไม่ต้องไปแก้ Index นี้เลย
+
+```sql
+CREATE INDEX idx_tx_pending
+ON transactions (created_at)
+WHERE status = 'pending';
+```
+
+---
+
+## 4. Trade-off
 
 ถ้า Index ทำให้อ่านเร็วขนาดนี้ ทำไมไม่ใส่ทุกคอลัมน์ไปเลย คำตอบก็คือทุก Index มีต้นทุนฝั่ง **การเขียน** และ **พื้นที่**
 
@@ -104,22 +152,9 @@ ON transactions (account_id, created_at DESC) INCLUDE (amount);
 2. **เขียนช้าลงชัดเจน**: ในการทดลอง Insert 1 ล้านแถว ตารางที่มีแค่ Primary Key ใช้ 1.9 วินาที แต่ตารางที่มี Primary Key + Index อีก 4 ตัวใช้ 12.3 วินาที หรือช้าลงประมาณ 6.4 เท่า
 3. **กินพื้นที่มากกว่าตารางได้**: ข้อมูล 1 ล้านแถวเดียวกัน ตารางใช้ 101 MB แต่ Index ทั้ง 5 ตัวรวมกันใช้ 151 MB และ Index ที่ใหญ่ขึ้นก็แย่งพื้นที่ใน RAM ที่ Database ใช้ Cache ไปด้วย
 
-เพราะงั้นระบบอย่าง Core Banking ที่มีการเขียนตลอดเวลา จึงควรสร้าง Index ตาม Query ที่ใช้บ่อยจริงเท่านั้น และคอยลบ Index ที่ไม่มีใครใช้ ซึ่งใน PostgreSQL ดูได้จาก `pg_stat_user_indexes` ว่า Index ไหนมี `idx_scan = 0`
+เพราะงั้นระบบอย่าง Core Banking ที่มีการเขียนตลอดเวลา จึงควรสร้าง Index ตาม Query ที่ใช้บ่อยๆ และคอยลบ Index ที่ไม่มีใครใช้ ซึ่งใน PostgreSQL ดูได้จาก `pg_stat_user_indexes` ว่า Index ไหนมี `idx_scan = 0`
 
 > [!Tip] การสร้าง Index สร้างยังไงดี?
 > เราควรสร้าง Index บน Production ที่มีคนใช้อยู่ คำสั่ง `CREATE INDEX` ปกติจะล็อกตารางไม่ให้เขียนจนกว่าจะสร้างเสร็จ ซึ่งสำหรับตารางใหญ่อาจใช้เวลาหลายนาที ดังนั้นบน Production ให้ใช้ `CREATE INDEX CONCURRENTLY` ซึ่งช้ากว่าแต่ไม่บล็อกการโอนเงินของ User
-
----
-
-### แหล่งข้อมูล
-
-- [Indexes](https://www.postgresql.org/docs/current/indexes.html), [Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html), [Index-Only Scans and Covering Indexes](https://www.postgresql.org/docs/current/indexes-index-only-scans.html) - PostgreSQL Docs
-- [Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html) - PostgreSQL Docs
-- [CREATE INDEX (CONCURRENTLY)](https://www.postgresql.org/docs/current/sql-createindex.html) - PostgreSQL Docs
-- [PostgreSQL 18 Release Notes](https://www.postgresql.org/docs/18/release-18.html) - Skip Scan และ `uuidv7()`
-- [PostgreSQL 19 Released!](https://www.postgresql.org/about/news/postgresql-19-released-3449/) - PostgreSQL News (2026-11-19)
-- [Use The Index, Luke](https://use-the-index-luke.com/) - Markus Winand
-- [PostgreSQL 18 on Amazon Aurora and Amazon RDS: performance enhancements](https://aws.amazon.com/blogs/database/postgresql-18-on-amazon-aurora-and-amazon-rds-performance-enhancements/) - AWS Database Blog
-- [UUIDv7 Comes to PostgreSQL 18](https://www.thenile.dev/blog/uuidv7) - Nile
 
 ---
