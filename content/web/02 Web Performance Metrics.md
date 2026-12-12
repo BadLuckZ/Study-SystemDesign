@@ -3,8 +3,8 @@ title: 02 Web Performance Metrics
 tags:
   - web
   - systemdesign
-  - webperformance
   - frontend
+  - web_performance_metrics
 ---
 เวลามี User บ่นว่า App นั้นทำงานช้าจัง... ไอ่คำว่าช้าเนี่ยมันค่อนข้างกว้างสำหรับ dev เพราะมันอาจจะหมายถึงหน้าแรกโหลดนาน กดปุ่มแล้วจอค้าง หรือโหลดเร็วแต่ปุ่มเลื่อนหนีจนกดผิดก็ได้
 
@@ -14,7 +14,7 @@ tags:
 
 Google จึงกำหนดตัวเลขกลางไว้ชุดหนึ่งเรียกว่า **Core Web Vitals** ซึ่งมี 3 ตัว และยังมีตัวเลขอีก 2 ตัวที่เอาไว้ช่วยหาสาเหตุ
 
-![[web_performance_matrix_overview.png]]
+![[web_performance_metrics_overview.png]]
 
 Google แบ่งผลของแต่ละ Metrics เป็น 3 ระดับ คือ Good, Needs Improvement และ Poor โดยใช้เกณฑ์ตามตาราง...
 
@@ -35,7 +35,7 @@ Google แบ่งผลของแต่ละ Metrics เป็น 3 ระ�
 
 Assume ว่า LCP ของการ์ดที่แสดงยอดเงินใช้เวลา 2.1 วินาที -> มันเกิดมาจาก 4 ช่วงที่ต่อกันเป็นทอดๆ
 
-![[web_performance_matrix_lcp_breakdown.png]]
+![[web_performance_metrics_lcp_breakdown.png]]
 
 1. **TTFB** ใช้ 600 ms ซึ่งเป็นเวลาที่ Browser รอ HTML จาก Server
 2. **Resource Load Delay** ใช้ 700 ms ซึ่งเป็นช่วงที่ Browser ได้ HTML แล้ว แต่ยังไม่เริ่มโหลดรูปการ์ด เพราะ URL ของรูปซ่อนอยู่ใน JavaScript ที่ต้องโหลดและรันให้เสร็จก่อน Browser จึงเพิ่งรู้ว่าต้องโหลดรูปนี้
@@ -46,7 +46,7 @@ Assume ว่า LCP ของการ์ดที่แสดงยอดเ�
 
 ### INP
 
-![[web_performance_matrix_inp_breakdown.png]]
+![[web_performance_metrics_inp_breakdown.png]]
 
 INP ของการกด 1 ครั้ง เป็นผลรวมของ 3 ช่วง สมมติว่า User กดปุ่ม "โอนเงิน"
 1. **Input Delay** คือช่วงที่ User กดแล้ว แต่โค้ดของเรายังไม่ได้เริ่มทำงาน ในตัวอย่างนี้ User กดในจังหวะที่ Main Thread กำลังรัน Analytics Script ที่ยาว 300 ms อยู่ ดังนั้น Event Handler ของเราต้องรออีก 250 ms จนกว่า Script นั้นจะจบ
@@ -57,7 +57,7 @@ INP ของการกด 1 ครั้ง เป็นผลรวมขอ
 
 ### CLS
 
-![[web_performance_matrix_cls_example.png]]
+![[web_performance_metrics_cls_example.png]]
 
 1. ที่วินาทีที่ 1.0 User เห็นหน้ายืนยันการโอนเงิน 5,000 บาท แล้วเลื่อนนิ้วไปจะกดปุ่ม "Cancel"
 2. แต่ที่วินาทีที่ 1.3 Banner โปรโมชันเพิ่งโหลดเสร็จ และเพราะหน้าเว็บไม่ได้เว้นที่ไว้ให้ Banner ตั้งแต่แรก ทุกอย่างที่อยู่ข้างล่างจึงถูกดันลงมา ผลก็คือนิ้วของ User ไปตกที่ปุ่ม "Confirm" แทน
