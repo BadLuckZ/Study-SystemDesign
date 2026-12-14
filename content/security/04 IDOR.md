@@ -3,8 +3,9 @@ title: 04 IDOR
 tags:
   - security
   - systemdesign
-  - acid_properties
   - idor
+  - access_token
+  - access_control
 ---
 
 เวลา User เปิดดูรายการเดินบัญชี App ธนาคารจะเรียก API อย่าง `GET /v1/accounts/1001/statement` โดย `1001` ก็คือเลขบัญชีของ User เอง และแนบ [[01 Access Token|Access Token]] ไปด้วย เพื่อบอก Server ว่าคนที่เรียกคือใคร

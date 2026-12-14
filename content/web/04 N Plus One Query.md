@@ -9,7 +9,7 @@ tags:
 
 ในเรื่อง [[01 Database Indexing|Database Indexing]] เราทำให้ Query 1 ตัวเร็วขึ้นด้วย Index ไปแล้ว ทีนี้ลองนึกถึงหน้า "ประวัติการโอน" ของ App ธนาคาร ซึ่งต้องแสดงรายการโอนล่าสุด 20 รายการ พร้อมชื่อและธนาคารของผู้รับในแต่ละรายการ
 
-**ปัญหาคือ** ถึงทุก Query ในหน้านี้จะใช้ Index แล้วก็ตาม แต่หน้านี้ก็ยังช้าได้ ถ้า Code ของเราส่ง Query ไปหา Database ทีละรายการ แทนที่จะส่งแบบตู้มเดียว แล้ว Query หาของแค่รอบเดียว ซึ่งปัญหานี้มีชื่อเรียกว่า **N+1 Query** คือเรา Query 1 ครั้งเพื่อเอารายการทั้งหมด แล้วก็ Query เพิ่มอีก N ครั้งเพื่อเอาข้อมูลของแต่ละรายการ
+**ปัญหา** คือถึงทุก Query ในหน้านี้จะใช้ Index แล้วก็ตาม แต่หน้านี้ก็ยังช้าได้ ถ้า Code ของเราส่ง Query ไปหา Database ทีละรายการ แทนที่จะส่งแบบตู้มเดียว แล้ว Query หาของแค่รอบเดียว ซึ่งปัญหานี้มีชื่อเรียกว่า **N+1 Query** คือเรา Query 1 ครั้งเพื่อเอารายการทั้งหมด แล้วก็ Query เพิ่มอีก N ครั้งเพื่อเอาข้อมูลของแต่ละรายการ
 
 ![[n_plus_one_query_overview.png]]
 
@@ -85,43 +85,56 @@ Code แบบ Batch ใน Go หน้าตาประมาณนี้
 type Transfer struct {
     ID     int64
     Amount float64
-    ToID   int64  // id ของบัญชีผู้รับ
-    ToName string // ชื่อผู้รับ
+    ToID   int64  
+    // id ของบัญชีผู้รับ
+    ToName string 
+    // ชื่อผู้รับ
 }
 
-// 0. prepare ข้อมูลที่จะค้นหาข้อมูลเพิ่มเติม
-rows, _ := db.Query(`
-    SELECT id, amount, to_account_id
-    FROM transfers
-    WHERE from_account_id = $1
-    ORDER BY created_at DESC
-    LIMIT 20`, myAccountID)
+// +1 Query: ดึงรายการโอนล่าสุด และเก็บ id ของผู้รับไว้
+rows, err := db.QueryContext(ctx, `
+	SELECT id, to_account, amount
+	FROM transfers
+	WHERE from_account = $1
+	ORDER BY created_at DESC
+	LIMIT 20`, accountID)
+if err != nil {
+	return nil, err
+}
+defer rows.Close()
 
-var transfers []Transfer
+var list []Transfer
+ids := make([]int64, 0, 20)
 for rows.Next() {
-    var t Transfer
-    rows.Scan(&t.ID, &t.Amount, &t.ToID)
-    transfers = append(transfers, t)
+	var t Transfer
+	if err := rows.Scan(&t.ID, &t.ToAccount, &t.Amount); err != nil {
+		return nil, err
+	}
+	list = append(list, t)
+	ids = append(ids, t.ToAccount)
 }
 
-// 1. รวม id ที่ต้องใช้ทั้งหมดก่อน
-ids := make([]int64, 0, len(transfers))
-for _, t := range transfers {
-    ids = append(ids, t.ToID)
+// +1 Query: ถามชื่อของผู้รับทุกคนพร้อมกัน
+nameRows, err := db.QueryContext(ctx,
+	`SELECT id, name FROM accounts WHERE id = ANY($1)`, ids)
+if err != nil {
+	return nil, err
+}
+defer nameRows.Close()
+
+names := make(map[int64]string, len(ids))
+for nameRows.Next() {
+	var id int64
+	var name string
+	if err := nameRows.Scan(&id, &name); err != nil {
+		return nil, err
+	}
+	names[id] = name
 }
 
-// 2. Query 1 ครั้งเพื่อได้ชื่อของทุก id
-rows, _ := db.Query("SELECT id, name FROM accounts WHERE id = ANY($1)", ids)
-names := map[int64]string{}
-for rows.Next() {
-    var id int64; var name string
-    rows.Scan(&id, &name)
-    names[id] = name
-}
-
-// 3. จับคู่ชื่อกลับเข้าไปในรายการโอน
-for i := range transfers {
-    transfers[i].ToName = names[transfers[i].ToID]
+// จับคู่ชื่อกลับเข้าไปในรายการโอน 
+for i := range list {
+	list[i].RecipientName = names[list[i].ToAccount]
 }
 ```
 
@@ -133,7 +146,7 @@ for i := range transfers {
 | ต้องโหลดข้อมูลแบบหนึ่งต่อหลายรายการหลายชุดพร้อมกัน                | Batch  | ถ้าใช้ JOIN จำนวนแถวจะคูณกัน แต่ Batch แยกโหลดทีละชุดได้โดยไม่ซ้ำ                  |
 | ข้อมูลประกอบอยู่คนละ Service หรือคนละ Database                    | Batch  | เราใช้ JOIN ข้าม Service ไม่ได้ แต่เราเรียก API แบบส่ง `id` หลายตัวในครั้งเดียวได้ |
 
-ส่วนข้อควรระวังของวิธี Batch ก็คือ ถ้ารายการ `id` มีจำนวนเยอะมาก ระดับหลักหมื่น มันจะทำให้ผลลัพธ์ Query ใหญ่มาก เพราะงั้นเราควรแบ่งส่งทีละก้อน เช่น ก้อนละ 1,000 ตัว และนอกจากนี้ การเอา Cache มาวางหน้า Database ก็ไม่ได้แก้ N+1 จริงๆ เพราะ App ยังต้องคุยกับ Cache อีก N รอบอยู่ดี แค่แต่ละรอบเร็วขึ้นเท่านั้น
+ส่วนข้อควรระวังของวิธี Batch ก็คือ ถ้ารายการ `id` มีจำนวนเยอะมาก ระดับหลักหมื่น มันจะทำให้ Query ที่ส่งไปใหญ่มาก และ Database ใช้เวลาวางแผนนาน เพราะงั้นเราควรแบ่งส่งทีละก้อน เช่น ก้อนละ 1,000 ตัว และนอกจากนี้ การเอา Cache มาวางหน้า Database ก็ไม่ได้แก้ N+1 จริงๆ เพราะ App ยังต้องคุยกับ Cache อีก N รอบอยู่ดี แค่แต่ละรอบเร็วขึ้นเท่านั้น
 
 N+1 ไม่ได้เกิดแค่ระหว่าง Backend กับ Database แต่ยังเกิดได้ระหว่าง Frontend กับ API ด้วย เช่น หน้าเว็บที่โหลดรายการบัญชีมาก่อน แล้วค่อยยิง API ขอยอดเงินทีละบัญชี ซึ่งเราจะมาดูกันในเรื่องถัดไป
 
