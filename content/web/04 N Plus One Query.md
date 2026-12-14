@@ -82,19 +82,47 @@ for i := range rows {
 Code แบบ Batch ใน Go หน้าตาประมาณนี้
 
 ```go
-// เก็บ id ผู้รับที่ไม่ซ้ำกันไว้ใน list
-ids := make([]int64, 0, len(list))
-seen := map[int64]bool{}
-for _, t := range list {
-	if !seen[t.ToAccount] {
-		seen[t.ToAccount] = true
-		ids = append(ids, t.ToAccount)
-	}
+type Transfer struct {
+    ID     int64
+    Amount float64
+    ToID   int64  // id ของบัญชีผู้รับ
+    ToName string // ชื่อผู้รับ
 }
 
-// 1 Query สำหรับผู้รับทุกคน: Query ทีเดียว ได้ข้อมูลของทุก ids จากการใช้ ANY
-rows, err := db.QueryContext(ctx,
-	`SELECT id, name, bank_code FROM accounts WHERE id = ANY($1)`, ids)
+// 0. prepare ข้อมูลที่จะค้นหาข้อมูลเพิ่มเติม
+rows, _ := db.Query(`
+    SELECT id, amount, to_account_id
+    FROM transfers
+    WHERE from_account_id = $1
+    ORDER BY created_at DESC
+    LIMIT 20`, myAccountID)
+
+var transfers []Transfer
+for rows.Next() {
+    var t Transfer
+    rows.Scan(&t.ID, &t.Amount, &t.ToID)
+    transfers = append(transfers, t)
+}
+
+// 1. รวม id ที่ต้องใช้ทั้งหมดก่อน
+ids := make([]int64, 0, len(transfers))
+for _, t := range transfers {
+    ids = append(ids, t.ToID)
+}
+
+// 2. Query 1 ครั้งเพื่อได้ชื่อของทุก id
+rows, _ := db.Query("SELECT id, name FROM accounts WHERE id = ANY($1)", ids)
+names := map[int64]string{}
+for rows.Next() {
+    var id int64; var name string
+    rows.Scan(&id, &name)
+    names[id] = name
+}
+
+// 3. จับคู่ชื่อกลับเข้าไปในรายการโอน
+for i := range transfers {
+    transfers[i].ToName = names[transfers[i].ToID]
+}
 ```
 
 แล้วเราควรเลือกแบบไหน ตารางนี้น่าจะช่วยได้
