@@ -33,17 +33,31 @@ N+1 เป็นปัญหาที่เจอบ่อยมาก เพร
 ```go
 // 1 Query: ดึงรายการโอนล่าสุด
 rows, err := db.QueryContext(ctx, `
-	SELECT id, to_account, amount, created_at
+	SELECT id, to_account, amount
 	FROM transfers
 	WHERE from_account = $1
 	ORDER BY created_at DESC
-	LIMIT $2`, accountID, limit)
+	LIMIT 20`, accountID)
+if err != nil {
+	return nil, err
+}
+defer rows.Close()
+
+var list []Transfer
+for rows.Next() {
+	var t Transfer
+	if err := rows.Scan(&t.ID, &t.ToAccount, &t.Amount); err != nil {
+		return nil, err
+	}
+	list = append(list, t)
+}
 
 // N Query: ถามชื่อผู้รับทีละรายการ
-for i := range rows {
+for i := range list {
 	err := db.QueryRowContext(ctx,
-		`SELECT name, bank_code FROM accounts WHERE id = $1`, list[i].ToAccount,
-	).Scan(&list[i].RecipientName, &list[i].RecipientBank)
+		`SELECT name FROM accounts WHERE id = $1`,
+		list[i].ToAccount,
+	).Scan(&list[i].RecipientName)
 	if err != nil {
 		return nil, err
 	}
@@ -85,9 +99,9 @@ Code แบบ Batch ใน Go หน้าตาประมาณนี้
 type Transfer struct {
     ID     int64
     Amount float64
-    ToID   int64  
+    ToID   int64
     // id ของบัญชีผู้รับ
-    ToName string 
+    ToName string
     // ชื่อผู้รับ
 }
 
@@ -132,7 +146,7 @@ for nameRows.Next() {
 	names[id] = name
 }
 
-// จับคู่ชื่อกลับเข้าไปในรายการโอน 
+// จับคู่ชื่อกลับเข้าไปในรายการโอน
 for i := range list {
 	list[i].RecipientName = names[list[i].ToAccount]
 }

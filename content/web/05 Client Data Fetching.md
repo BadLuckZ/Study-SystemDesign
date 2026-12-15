@@ -7,7 +7,7 @@ tags:
   - frontend
 ---
 
-ในเรื่องก่อน [[04 N+1 Query|N+1 Query]] เราเห็นแล้วว่าการที่ Backend คุยกับ Database ทีละรอบทำให้หน้าเว็บช้าได้ยังไง ทีนี้ปัญหาเดียวกันก็เกิดขึ้นได้ระหว่าง Frontend กับ API ด้วย
+ในเรื่องก่อน [[04 N Plus One Query|N+1 Query]] เราเห็นแล้วว่าการที่ Backend คุยกับ Database ทีละรอบทำให้หน้าเว็บช้าได้ยังไง ทีนี้ปัญหาเดียวกันก็เกิดขึ้นได้ระหว่าง Frontend กับ API ด้วย
 
 สมมติว่าหน้า Dashboard ของ App ธนาคารต้องแสดงชื่อ User และยอดเงินของบัญชีทั้ง 4 บัญชี
 
@@ -88,18 +88,21 @@ const balances = useQueries({
 
 1. **รวม Request ที่ซ้ำกัน (Deduplication)**: ถ้ามี 2 Component ขอข้อมูลที่ `queryKey` เดียวกันพร้อมกัน เช่น Header กับกล่องทักทายที่ต่างก็ต้องใช้ชื่อ User ตัว Library จะยิง Request ออกไปแค่ครั้งเดียว แล้วแบ่งผลให้ทั้งสอง Component ดังนั้น Server จะได้รับ `/api/me` แค่ครั้งเดียว
 
-2. **กลับมาหน้าเดิมแล้วขึ้นทันที**: ถ้า User ไปหน้าโอนเงินแล้วกดกลับมาหน้า Dashboard ภายในเวลา `staleTime` ที่เราตั้งไว้ (ในตัวอย่างนี้คือ 30 วินาที) หน้าจะแสดงผลจาก Cache แทบจะทันที โดยไม่ยิง Request เลย แต่ถ้าเราตั้ง `staleTime` เป็น 0 Library ก็ยังแสดงข้อมูลเก่าจาก Cache ให้ก่อนภายใน 4.4 ms แล้วค่อยยิงไปขอข้อมูลใหม่ตามหลัง ซึ่งวิธีนี้เรียกว่า **Stale-While-Revalidate**
+2. **กลับมาหน้าเดิมแล้วขึ้นทันที**: ถ้า User ไปหน้าโอนเงินแล้วกดกลับมาหน้า Dashboard ภายในเวลา `staleTime` ที่เราตั้งไว้ (ในตัวอย่างนี้คือ 30 วินาที) หน้าจะแสดงผลจาก Cache แทบจะทันที โดยไม่ยิง Request เลย แต่ถ้าเราตั้ง `staleTime` เป็น 0 Library ก็ยังแสดงข้อมูลเก่าจาก Cache ให้ก่อนทันที แล้วค่อยยิงไปขอข้อมูลใหม่ตามหลัง ซึ่งวิธีนี้เรียกว่า **Stale-While-Revalidate**
 
 3. **ล้าง Cache หลังโอนเงิน**: ความเสี่ยงของการ Cache ใน App ธนาคารก็คือ User อาจเห็นยอดเงินเก่า เพราะงั้นทุกครั้งที่มีการทำรายการที่เปลี่ยนยอดเงิน เราต้องบอกให้ Library รู้ว่า Cache ของยอดเงินนั้นเก่าแล้ว เพื่อให้ไปขอข้อมูลใหม่ทันที
 
 ```ts
 const queryClient = useQueryClient()
 const transfer = useMutation({
-  mutationFn: (body: { from: string; to: string; amount: number }) =>
-    fetch("/api/transfers", { method: "POST", body: JSON.stringify(body) }),
-  onSuccess: (_res, body) => {
-    // ยอดเงินของบัญชีต้นทางเปลี่ยนแล้ว ให้ไปขอใหม่
-    queryClient.invalidateQueries({ queryKey: ["balance", body.from] })
+  mutationFn: async (body: { from: string; to: string; amount: number }) => {
+    const res = await fetch("/api/transfers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    if (!res.ok) throw new Error(`transfer failed: ${res.status}`)
+    return res.json()
   },
 })
 ```
